@@ -1,5 +1,7 @@
 # AeroShield — Hyper-Local Air Quality & Health Action Planner
 
+![AeroShield Live Dashboard](demo.png)
+
 > **HackTheCure 2026 · Track 6: Environmental Development**
 
 AeroShield translates live, complex air-pollutant data into a personalized, **WHO 2021-grounded daily action plan**—plus a deterministic **Best Outdoor Window**—so vulnerable groups know *when* and *how* to safely step outside.
