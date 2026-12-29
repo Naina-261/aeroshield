@@ -21,12 +21,17 @@
 
     <section class="bg-slate-900 border border-slate-800 rounded-2xl p-6 mb-8 shadow-xl">
       <form id="analyzeForm" class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-        <div class="md:col-span-5">
-          <label for="city" class="block text-xs font-medium text-slate-400 uppercase tracking-wider mb-1.5">City</label>
+        <div class="md:col-span-3">
+          <label for="city" class="block text-xs font-medium text-slate-400 uppercase tracking-wider mb-1.5">Primary City</label>
           <input id="city" type="text" value="Pune" required
             class="w-full rounded-xl bg-slate-950 border border-slate-700 px-4 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500" />
         </div>
-        <div class="md:col-span-5">
+        <div class="md:col-span-3">
+          <label for="compareCity" class="block text-xs font-medium text-slate-400 uppercase tracking-wider mb-1.5">Compare With <span class="text-slate-500 normal-case">(optional)</span></label>
+          <input id="compareCity" type="text" placeholder="e.g., Mumbai"
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 px-4 py-2.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+        <div class="md:col-span-4">
           <label for="persona" class="block text-xs font-medium text-slate-400 uppercase tracking-wider mb-1.5">Who is this plan for?</label>
           <select id="persona"
             class="w-full rounded-xl bg-slate-950 border border-slate-700 px-4 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
@@ -53,6 +58,7 @@
     </div>
 
     <main id="results" class="hidden space-y-6">
+      <!-- Top Summary + Best Window -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6">
           <div class="flex items-center justify-between gap-2 mb-2">
@@ -71,12 +77,35 @@
         </div>
       </div>
 
+      <!-- Optional Commute / City Comparison -->
+      <section id="comparisonSection" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-6">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+          <h3 class="text-base font-semibold text-white">Commute / City Comparison</h3>
+          <span id="comparisonWinner" class="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"></span>
+        </div>
+        <div id="comparisonGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+      </section>
+
+      <!-- WHO 2021 Pollutant Cards -->
       <section class="grid grid-cols-2 lg:grid-cols-4 gap-4" id="pollutantCards"></section>
 
+      <!-- Action Plan + 24h Chart -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-6">
-          <h3 class="text-base font-semibold text-white mb-4">Your Action Plan</h3>
-          <ul id="actionItems" class="space-y-3 text-sm text-slate-300"></ul>
+        <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between">
+          <div>
+            <h3 class="text-base font-semibold text-white mb-4">Your Action Plan</h3>
+            <ul id="actionItems" class="space-y-3 text-sm text-slate-300"></ul>
+          </div>
+          <div class="mt-6 pt-4 border-t border-slate-800 flex flex-wrap gap-2">
+            <button id="downloadCardBtn" type="button"
+              class="flex-1 min-w-[140px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs py-2.5 px-3 transition cursor-pointer">
+              Download Card (PNG)
+            </button>
+            <button id="copyShareBtn" type="button"
+              class="flex-1 min-w-[140px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-xs py-2.5 px-3 border border-slate-700 transition cursor-pointer">
+              Copy WhatsApp Summary
+            </button>
+          </div>
         </div>
         <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-6">
           <div class="flex items-center justify-between mb-4">
@@ -101,7 +130,10 @@
     const results = document.getElementById("results");
     const errorMsg = document.getElementById("errorMsg");
     const submitBtn = document.getElementById("submitBtn");
+    const downloadCardBtn = document.getElementById("downloadCardBtn");
+    const copyShareBtn = document.getElementById("copyShareBtn");
     let chartInstance = null;
+    let latestData = null;
 
     function riskClasses(level) {
       const l = (level || "").toLowerCase();
@@ -111,9 +143,107 @@
       return "bg-rose-500/20 text-rose-300 border border-rose-500/40";
     }
 
+    function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+      const words = String(text || "").split(" ");
+      let line = "";
+      let currentY = y;
+      for (let i = 0; i < words.length; i++) {
+        const testLine = line + words[i] + " ";
+        if (ctx.measureText(testLine).width > maxWidth && i > 0) {
+          ctx.fillText(line.trim(), x, currentY);
+          line = words[i] + " ";
+          currentY += lineHeight;
+        } else {
+          line = testLine;
+        }
+      }
+      if (line.trim()) ctx.fillText(line.trim(), x, currentY);
+      return currentY + lineHeight;
+    }
+
+    downloadCardBtn.addEventListener("click", () => {
+      if (!latestData) return;
+      const d = latestData;
+      const canvas = document.createElement("canvas");
+      canvas.width = 960;
+      canvas.height = 560;
+      const ctx = canvas.getContext("2d");
+
+      ctx.fillStyle = "#020617";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = "#0f172a";
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 2;
+      ctx.fillRect(36, 36, 888, 488);
+      ctx.strokeRect(36, 36, 888, 488);
+
+      ctx.fillStyle = "#34d399";
+      ctx.font = "bold 20px sans-serif";
+      ctx.fillText("AEROSHIELD · DAILY ACTION CARD", 72, 86);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 34px sans-serif";
+      ctx.fillText(`${d.location.name}, ${d.location.country}`, 72, 134);
+
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "18px sans-serif";
+      ctx.fillText(`For: ${d.persona}  |  Risk: ${d.advice.risk_level}  |  Best Window: ${d.bestWindow.time}`, 72, 168);
+
+      ctx.fillStyle = "#f59e0b";
+      ctx.font = "bold 18px sans-serif";
+      ctx.fillText(`PM2.5: ${d.current.pm2_5} µg/m³ (${d.whoRatios.pm2_5}× WHO)   ·   O₃: ${d.current.ozone} µg/m³ (${d.whoRatios.ozone}× WHO)   ·   US AQI: ${d.current.us_aqi}`, 72, 208);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 20px sans-serif";
+      let y = wrapText(ctx, d.advice.headline, 72, 260, 816, 28) + 12;
+
+      ctx.fillStyle = "#cbd5e1";
+      ctx.font = "17px sans-serif";
+      (d.advice.action_items || []).slice(0, 4).forEach((item) => {
+        y = wrapText(ctx, `• ${item}`, 72, y, 816, 24) + 6;
+      });
+
+      ctx.fillStyle = "#64748b";
+      ctx.font = "13px sans-serif";
+      ctx.fillText("Data: Open-Meteo & WHO 2021 Guidelines · Informational only, not medical advice · aeroshield-5aot.onrender.com", 72, 496);
+
+      const link = document.createElement("a");
+      link.download = `AeroShield-${d.location.name.replace(/\s+/g, "-")}.png`;
+      link.href = canvas.toDataURL("image/png");
+      link.click();
+    });
+
+    copyShareBtn.addEventListener("click", async () => {
+      if (!latestData) return;
+      const d = latestData;
+      const text = [
+        `AeroShield Air Quality Plan — ${d.location.name}`,
+        `Persona: ${d.persona}`,
+        `Risk Level: ${d.advice.risk_level} | US AQI: ${d.current.us_aqi ?? "N/A"}`,
+        `PM2.5: ${d.current.pm2_5} µg/m³ (${d.whoRatios.pm2_5}× WHO 2021 limit)`,
+        `Best Outdoor Window: ${d.bestWindow.time} (${d.bestWindow.pm2_5} µg/m³)`,
+        "",
+        "Action Steps:",
+        ...(d.advice.action_items || []).map(i => `• ${i}`),
+        "",
+        "Live App: https://aeroshield-5aot.onrender.com"
+      ].join("\n");
+
+      try {
+        await navigator.clipboard.writeText(text);
+        const orig = copyShareBtn.textContent;
+        copyShareBtn.textContent = "Copied!";
+        setTimeout(() => (copyShareBtn.textContent = orig), 2000);
+      } catch {
+        alert("Copy failed—please copy from the page manually.");
+      }
+    });
+
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const city = document.getElementById("city").value.trim();
+      const compareCity = document.getElementById("compareCity").value.trim();
       const persona = document.getElementById("persona").value;
       errorMsg.classList.add("hidden");
       results.classList.add("hidden");
@@ -124,10 +254,11 @@
         const res = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ city, persona })
+          body: JSON.stringify({ city, compareCity, persona })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Something went wrong.");
+        latestData = data;
 
         document.getElementById("locationLabel").textContent =
           `${data.location.name}, ${data.location.country} · US AQI: ${data.current.us_aqi ?? "N/A"}`;
@@ -140,6 +271,36 @@
         document.getElementById("bestTime").textContent = data.bestWindow.time;
         document.getElementById("bestDetails").textContent =
           `Lowest forecasted PM₂.₅ today: ${data.bestWindow.pm2_5} µg/m³ (US AQI: ${data.bestWindow.us_aqi ?? "N/A"})`;
+
+        // Comparison Section
+        const compSection = document.getElementById("comparisonSection");
+        if (data.comparison) {
+          const a = data;
+          const b = data.comparison;
+          const diff = +((a.current.pm2_5 ?? 0) - (b.current.pm2_5 ?? 0)).toFixed(1);
+          const winnerText = diff === 0
+            ? "Both cities have equal PM₂.₅ right now"
+            : diff < 0
+              ? `${a.location.name} is ${Math.abs(diff)} µg/m³ cleaner right now`
+              : `${b.location.name} is ${Math.abs(diff)} µg/m³ cleaner right now`;
+
+          document.getElementById("comparisonWinner").textContent = winnerText;
+          document.getElementById("comparisonGrid").innerHTML = [a, b].map(c => `
+            <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-4 flex items-center justify-between">
+              <div>
+                <p class="text-sm font-semibold text-white">${c.location.name}, ${c.location.country}</p>
+                <p class="text-xs text-slate-400 mt-1">Best window: <span class="text-emerald-400 font-medium">${c.bestWindow.time}</span> · US AQI: ${c.current.us_aqi ?? "N/A"}</p>
+              </div>
+              <div class="text-right">
+                <p class="text-lg font-bold text-white">${c.current.pm2_5 ?? "N/A"} <span class="text-xs font-normal text-slate-400">µg/m³</span></p>
+                <p class="text-xs ${c.whoRatios.pm2_5 > 1 ? "text-amber-400" : "text-emerald-400"}">${c.whoRatios.pm2_5 ?? "-"}× WHO</p>
+              </div>
+            </div>
+          `).join("");
+          compSection.classList.remove("hidden");
+        } else {
+          compSection.classList.add("hidden");
+        }
 
         const cards = [
           { label: "PM₂.₅", val: data.current.pm2_5, ratio: data.whoRatios.pm2_5, limit: 15 },

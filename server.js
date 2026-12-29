@@ -49,6 +49,48 @@ function findBestWindow(hourly) {
   };
 }
 
+async function fetchCityAirQuality(cityName) {
+  const geoRes = await fetch(
+    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName.trim())}&count=1&language=en&format=json`
+  );
+  const geoData = await geoRes.json();
+  if (!geoData.results || geoData.results.length === 0) {
+    return null;
+  }
+
+  const loc = geoData.results[0];
+  const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${loc.latitude}&longitude=${loc.longitude}&current=pm2_5,pm10,us_aqi,ozone,nitrogen_dioxide&hourly=pm2_5,pm10,ozone,nitrogen_dioxide,uv_index,us_aqi&timezone=auto&forecast_days=1`;
+  const aqRes = await fetch(aqUrl);
+  const aqData = await aqRes.json();
+
+  const current = aqData.current;
+  const bestWindow = findBestWindow(aqData.hourly);
+  const whoRatios = {
+    pm2_5: current.pm2_5 != null ? +(current.pm2_5 / WHO_LIMITS.pm2_5).toFixed(1) : null,
+    pm10: current.pm10 != null ? +(current.pm10 / WHO_LIMITS.pm10).toFixed(1) : null,
+    nitrogen_dioxide: current.nitrogen_dioxide != null ? +(current.nitrogen_dioxide / WHO_LIMITS.nitrogen_dioxide).toFixed(1) : null,
+    ozone: current.ozone != null ? +(current.ozone / WHO_LIMITS.ozone).toFixed(1) : null
+  };
+
+  return {
+    location: {
+      name: loc.name,
+      country: loc.country || "",
+      latitude: loc.latitude,
+      longitude: loc.longitude
+    },
+    current,
+    whoLimits: WHO_LIMITS,
+    whoRatios,
+    bestWindow,
+    hourly: {
+      time: aqData.hourly.time.slice(0, 24),
+      pm2_5: aqData.hourly.pm2_5.slice(0, 24),
+      us_aqi: aqData.hourly.us_aqi.slice(0, 24)
+    }
+  };
+}
+
 function buildFallbackAdvice(loc, persona, current, whoRatios, bestWindow) {
   const pm = current.pm2_5 ?? 0;
   const ratio = whoRatios.pm2_5 ?? 0;
@@ -94,40 +136,24 @@ async function generateAdviceWithFallback(prompt, fallbackArgs) {
 
 app.post("/api/analyze", async (req, res) => {
   try {
-    const { city, persona } = req.body;
+    const { city, compareCity, persona } = req.body;
     if (!city || !city.trim()) {
       return res.status(400).json({ error: "Please enter a city name." });
     }
 
-    // 1. Geocode city
-    const geoRes = await fetch(
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city.trim())}&count=1&language=en&format=json`
-    );
-    const geoData = await geoRes.json();
-    if (!geoData.results || geoData.results.length === 0) {
+    const primaryData = await fetchCityAirQuality(city);
+    if (!primaryData) {
       return res.status(404).json({ error: "City not found. Try a major city name." });
     }
 
-    const loc = geoData.results[0];
+    let comparison = null;
+    if (compareCity && compareCity.trim()) {
+      comparison = await fetchCityAirQuality(compareCity);
+    }
 
-    // 2. Fetch live & hourly air quality
-    const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${loc.latitude}&longitude=${loc.longitude}&current=pm2_5,pm10,us_aqi,ozone,nitrogen_dioxide&hourly=pm2_5,pm10,ozone,nitrogen_dioxide,uv_index,us_aqi&timezone=auto&forecast_days=1`;
-    const aqRes = await fetch(aqUrl);
-    const aqData = await aqRes.json();
-
-    const current = aqData.current;
-    const bestWindow = findBestWindow(aqData.hourly);
-
-    const whoRatios = {
-      pm2_5: current.pm2_5 != null ? +(current.pm2_5 / WHO_LIMITS.pm2_5).toFixed(1) : null,
-      pm10: current.pm10 != null ? +(current.pm10 / WHO_LIMITS.pm10).toFixed(1) : null,
-      nitrogen_dioxide: current.nitrogen_dioxide != null ? +(current.nitrogen_dioxide / WHO_LIMITS.nitrogen_dioxide).toFixed(1) : null,
-      ozone: current.ozone != null ? +(current.ozone / WHO_LIMITS.ozone).toFixed(1) : null
-    };
-
+    const { location: loc, current, whoRatios, bestWindow } = primaryData;
     const userPersona = persona || "General Outdoor Commuter";
 
-    // 3. Generate persona-specific action plan via Gemini (with fallback)
     const prompt = `
 You are AeroShield, an evidence-based environmental health assistant.
 Location: ${loc.name}, ${loc.country || ""}
@@ -159,22 +185,10 @@ Return ONLY valid JSON with these exact keys:
     ]);
 
     res.json({
-      location: {
-        name: loc.name,
-        country: loc.country || "",
-        latitude: loc.latitude,
-        longitude: loc.longitude
-      },
-      current,
-      whoLimits: WHO_LIMITS,
-      whoRatios,
-      bestWindow,
-      hourly: {
-        time: aqData.hourly.time.slice(0, 24),
-        pm2_5: aqData.hourly.pm2_5.slice(0, 24),
-        us_aqi: aqData.hourly.us_aqi.slice(0, 24)
-      },
-      advice
+      ...primaryData,
+      persona: userPersona,
+      advice,
+      comparison
     });
   } catch (err) {
     console.error("Analyze error:", err);
